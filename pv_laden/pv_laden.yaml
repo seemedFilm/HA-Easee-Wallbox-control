@@ -1,10 +1,14 @@
 # ============================================================
-# PV-Laden Package v2.12
+# PV-Laden Package v2.13
 # Smartes PV-Überschussladen für Easee Wallbox + RCT + Zoe
 #
 # Installation: Kopiere nach /config/packages/pv_laden.yaml
 # Voraussetzung: Node-RED Flow v2.13 oder neuer
 #
+# v2.13 (2026-12-04): Netz-Ladeenergie pro Monat: sensor.wallbox_grid_charge_energy_total
+#   (Riemann-Summe von sensor.wallbox_grid_charge_power) + utility_meter
+#   sensor.wallbox_grid_energy_monthly. Passt zu den Netzladekosten (Monat), daraus
+#   ergeben sich im Dashboard PV-Anteil und Ø-Preis pro kWh.
 # v2.12 (2026-11-14): Zeitladen für den aktuellen Ladevorgang (Reset beim Ausstecken):
 #   - Dauer ab jetzt: input_number.session_charge_hours (0 = aus). HA rechnet daraus
 #     input_datetime.session_charge_until; Ändern der Dauer verschiebt das Ende ab dem Start.
@@ -783,6 +787,16 @@ sensor:
     round: 4
     method: left
 
+  # v2.13: Netz-Anteil der Ladeenergie (W -> kWh), Basis für die Monats-kWh aus dem Netz
+  - platform: integration
+    name: "Wallbox Netzladeenergie Gesamt"
+    unique_id: wallbox_grid_charge_energy_total
+    source: sensor.wallbox_grid_charge_power
+    unit_prefix: k
+    unit_time: h
+    round: 3
+    method: left
+
 # --- Monatswerte mit Vormonats-Vergleich (Attribut last_period) ---
 utility_meter:
   wallbox_energy_monthly:
@@ -796,6 +810,12 @@ utility_meter:
     cycle: monthly
     name: "Wallbox Netzladekosten (Monat)"
     unique_id: wallbox_grid_cost_monthly
+
+  wallbox_grid_energy_monthly:
+    source: sensor.wallbox_grid_charge_energy_total
+    cycle: monthly
+    name: "Wallbox Netzladeenergie (Monat)"
+    unique_id: wallbox_grid_energy_monthly
 
 # --- Recorder ---
 # Bewusst KEIN recorder/history/logbook-Abschnitt: diese Optionen wirken global

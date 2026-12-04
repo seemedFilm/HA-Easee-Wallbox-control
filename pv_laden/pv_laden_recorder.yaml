@@ -46,3 +46,5 @@ recorder:
       - sensor.wallbox_grid_charge_cost_total
       - sensor.wallbox_energy_monthly
       - sensor.wallbox_grid_cost_monthly
+      - sensor.wallbox_grid_charge_energy_total
+      - sensor.wallbox_grid_energy_monthly

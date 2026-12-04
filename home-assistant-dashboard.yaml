@@ -1,4 +1,4 @@
-# Home Assistant Lovelace Dashboard für Smartes PV-Laden v1.11
+# Home Assistant Lovelace Dashboard für Smartes PV-Laden v1.12
 #
 # Installation:
 # 1. Settings → Dashboards → "+ Add Dashboard"
@@ -9,6 +9,11 @@
 # 6. Diesen YAML-Code einfügen
 #
 # ===== REVISIONSHISTORIE =====
+# v1.12 (2026-12-04): Geladene kWh pro Monat neben den Kosten (Package v2.13):
+#   - Badge "Ladeenergie (Monat)" neben "Netzladekosten (Monat)"
+#   - Monatsauswertung: gesamt, davon Netz (sensor.wallbox_grid_energy_monthly),
+#     davon PV/Speicher, Kosten, Ø Preis pro Netz-kWh und pro geladener kWh
+#   - System-Details: Netzladeenergie (Monat)
 # v1.11 (2026-11-14): Zeitladen (Package v2.12/Flow v2.13): input_number.session_charge_hours,
 #   input_boolean.session_window_enabled, input_datetime.session_window_start/_end,
 #   binary_sensor.zeitladen_aktiv
@@ -41,6 +46,9 @@ views:
     path: overview
     icon: mdi:lightning-bolt
     badges:
+      - entity: sensor.wallbox_energy_monthly
+        name: Ladeenergie (Monat)
+        icon: mdi:ev-station
       - entity: sensor.wallbox_grid_cost_monthly
         name: Netzladekosten (Monat)
         icon: mdi:cash
@@ -239,12 +247,25 @@ views:
       - type: markdown
         title: 💶 Monatsauswertung Wallbox-Laden
         content: |
+          {% set e = states('sensor.wallbox_energy_monthly') | float(0) %}
+          {% set e_v = state_attr('sensor.wallbox_energy_monthly', 'last_period') | float(0) %}
+          {% set g = states('sensor.wallbox_grid_energy_monthly') | float(0) %}
+          {% set g_v = state_attr('sensor.wallbox_grid_energy_monthly', 'last_period') | float(0) %}
+          {% set c = states('sensor.wallbox_grid_cost_monthly') | float(0) %}
+          {% set c_v = state_attr('sensor.wallbox_grid_cost_monthly', 'last_period') | float(0) %}
+          {% macro kwh(v) %}{{ '%.1f' | format(v) | replace('.', ',') }} kWh{% endmacro %}
+          {% macro eur(v) %}{{ '%.2f' | format(v) | replace('.', ',') }} €{% endmacro %}
+          {% macro ct(cost, energy) %}{{ ('%.1f' | format(cost / energy * 100) | replace('.', ',')) ~ ' ct' if energy > 0 else '–' }}{% endmacro %}
           | | Dieser Monat | Vormonat |
-          |---|---|---|
-          | ⚡ Geladene Energie (Netz + PV) | **{{ states('sensor.wallbox_energy_monthly') }} kWh** | {{ state_attr('sensor.wallbox_energy_monthly', 'last_period') }} kWh |
-          | 💶 Netzladekosten (nur Netzbezug, ohne PV) | **{{ states('sensor.wallbox_grid_cost_monthly') }} €** | {{ state_attr('sensor.wallbox_grid_cost_monthly', 'last_period') }} € |
+          |---|---:|---:|
+          | ⚡ Geladen gesamt | **{{ kwh(e) }}** | {{ kwh(e_v) }} |
+          | 🔌 davon aus dem Netz | {{ kwh(g) }} | {{ kwh(g_v) if g_v > 0 else '–' }} |
+          | ☀️ davon PV/Speicher | {{ kwh([e - g, 0] | max) }} | {{ kwh([e_v - g_v, 0] | max) if g_v > 0 else '–' }} |
+          | 💶 Netzladekosten | **{{ eur(c) }}** | {{ eur(c_v) }} |
+          | Ø Preis pro Netz-kWh | {{ ct(c, g) }} | {{ ct(c_v, g_v) if g_v > 0 else '–' }} |
+          | Ø Kosten pro geladene kWh | {{ ct(c, e) }} | {{ ct(c_v, e_v) }} |
 
-          *Reset jeweils zum 1. des Monats. PV-Strom fließt nicht in die Kostenberechnung ein.*
+          *Reset jeweils zum 1. des Monats. Kosten nur für Netzbezug, PV-/Speicherstrom kostenlos gerechnet.*
 
       # ===== ALTERNATIVE: Energiefluss als Gauge-Grid =====
       # (Falls power-flow-card-plus nicht installiert ist)
@@ -479,6 +500,11 @@ views:
           - entity: sensor.wallbox_energy_monthly
             name: Ladeenergie (Monat)
             icon: mdi:calendar-month
+            secondary_info: last-changed
+
+          - entity: sensor.wallbox_grid_energy_monthly
+            name: Netzladeenergie (Monat)
+            icon: mdi:transmission-tower-import
             secondary_info: last-changed
 
           - entity: sensor.wallbox_grid_cost_monthly
