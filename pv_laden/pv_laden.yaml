@@ -1,10 +1,13 @@
 # ============================================================
-# PV-Laden Package v2.13
+# PV-Laden Package v2.14
 # Smartes PV-Überschussladen für Easee Wallbox + RCT + Zoe
 #
 # Installation: Kopiere nach /config/packages/pv_laden.yaml
 # Voraussetzung: Node-RED Flow v2.13 oder neuer
 #
+# v2.14 (2026-12-07): Zeitladen-Dauer abgelaufen = Laden stoppt, auch im Modus "laden".
+#   Der Modus wird auf stoppen gesetzt (vorheriger Modus in input_text.zeitladen_modus_vorher)
+#   und beim Ausstecken wiederhergestellt. Wählt man vorher selbst einen Modus, entfällt das.
 # v2.13 (2026-12-04): Netz-Ladeenergie pro Monat: sensor.wallbox_grid_charge_energy_total
 #   (Riemann-Summe von sensor.wallbox_grid_charge_power) + utility_meter
 #   sensor.wallbox_grid_energy_monthly. Passt zu den Netzladekosten (Monat), daraus
@@ -55,6 +58,13 @@ input_select:
       - überschuss
       - günstigster_strom
     initial: automatik
+
+# --- v2.14: Modus vor dem Stopp durch abgelaufenes Zeitladen (leer = keiner) ---
+input_text:
+  zeitladen_modus_vorher:
+    name: Modus vor Zeitladen-Stopp
+    icon: mdi:timer-off-outline
+    max: 30
 
 # --- Schalter ---
 input_boolean:
@@ -415,6 +425,7 @@ template:
           {% set timed = is_state('binary_sensor.zeitladen_aktiv', 'on') %}
           {% set win_on = is_state('input_boolean.session_window_enabled', 'on') %}
           {% if not plugged %}Warte auf Auto-Anschluss
+          {% elif mode == 'stoppen' and states('input_text.zeitladen_modus_vorher') not in ['', 'unknown', 'unavailable'] %}Zeitladen beendet – gestoppt bis Ausstecken
           {% elif mode == 'stoppen' %}Manuell gestoppt
           {% elif sess_soc > 0 and car_soc >= target_soc %}Ladevorgang-Ziel {{ target_soc | int }}% erreicht
           {% elif range_lim > 0 and range_raw | is_number and range_raw | float >= range_lim %}Ladevorgang-Ziel {{ range_lim | int }} km erreicht ({{ range_raw | float | int }} km)
@@ -691,6 +702,68 @@ automation:
           entity_id: input_number.session_charge_hours
         data:
           value: 0
+      # v2.14: Zeit abgelaufen = Laden stoppt, egal in welchem Modus (auch "laden").
+      - if:
+          - condition: template
+            value_template: >
+              {{ not is_state('sensor.easee_home_status', 'disconnected')
+                 and not is_state('input_select.lade_modus', 'stoppen') }}
+        then:
+          - service: input_text.set_value
+            target:
+              entity_id: input_text.zeitladen_modus_vorher
+            data:
+              value: "{{ states('input_select.lade_modus') }}"
+          - service: input_select.select_option
+            target:
+              entity_id: input_select.lade_modus
+            data:
+              option: stoppen
+
+  # v2.14: Beim Ausstecken den Modus von vor dem Zeitladen-Stopp wiederherstellen.
+  - id: zeitladen_stopp_restore_on_unplug
+    alias: "PV-Laden: Modus nach Zeitladen-Stopp bei Ausstecken wiederherstellen"
+    trigger:
+      - platform: state
+        entity_id: sensor.easee_home_status
+        to: "disconnected"
+    condition:
+      - condition: template
+        value_template: "{{ states('input_text.zeitladen_modus_vorher') not in ['', 'unknown', 'unavailable'] }}"
+    action:
+      - if:
+          - condition: state
+            entity_id: input_select.lade_modus
+            state: stoppen
+        then:
+          - service: input_select.select_option
+            target:
+              entity_id: input_select.lade_modus
+            data:
+              option: "{{ states('input_text.zeitladen_modus_vorher') }}"
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.zeitladen_modus_vorher
+        data:
+          value: ""
+
+  # v2.14: Wählt man nach dem Stopp selbst einen Modus, gilt dieser – nichts wiederherstellen.
+  - id: zeitladen_stopp_clear_on_mode_change
+    alias: "PV-Laden: Zeitladen-Stopp aufheben bei Moduswechsel"
+    trigger:
+      - platform: state
+        entity_id: input_select.lade_modus
+    condition:
+      - condition: template
+        value_template: >
+          {{ trigger.to_state.state != 'stoppen'
+             and states('input_text.zeitladen_modus_vorher') not in ['', 'unknown', 'unavailable'] }}
+    action:
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.zeitladen_modus_vorher
+        data:
+          value: ""
 
   - id: clamp_session_soc_limit
     alias: "PV-Laden: Ladevorgang-SOC ohne Override auf 80% begrenzen"

@@ -32,6 +32,7 @@ recorder:
       - sensor.sectorchan_electricity_price
       # Package-eigene Entities
       - input_select.lade_modus
+      - input_text.zeitladen_modus_vorher
       - input_boolean.soc_override
       - input_number.car_target_soc
       - input_number.cheap_price_tolerance_ct
