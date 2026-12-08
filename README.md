@@ -4,7 +4,7 @@ Intelligentes PV-Überschussladen für Easee Wallbox mit RCT Power Wechselrichte
 
 Das System regelt den Ladestrom der Wallbox automatisch anhand des verfügbaren PV-Überschusses, schützt die Hausbatterie vor ungewollter Entladung und nutzt optional den günstigsten Netzstrompreis des Tages zum Laden. Zusätzlich werden die Kosten für den aus dem Netz geladenen Anteil pro Monat ausgewertet.
 
-**Aktueller Stand:** Node-RED Flow **v2.13** · HA Package **v2.12** · Dashboard **v1.11** · Telegram-Menü **v1.7**
+**Aktueller Stand:** Node-RED Flow **v2.13** · HA Package **v2.14** · Dashboard **v1.12** · Telegram-Menü **v1.7**
 
 [![Lizenz: CC BY-NC-SA 4.0](https://img.shields.io/badge/Lizenz-CC%20BY--NC--SA%204.0-lightgrey.svg)](#lizenz) — nicht kommerziell; kommerzielle Nutzung nur nach Rücksprache.
 
@@ -108,7 +108,7 @@ Alle Parameter werden live aus Home Assistant gelesen und sofort wirksam.
 | `min_battery_soc` | 95% | 50–100% | Haus-Batterie erst auf diesen SOC laden, bevor Auto dran ist |
 | `session_soc_limit` | 0 (aus) | 0–100% | Nur dieser Ladevorgang: Laden bis Auto-SOC, ersetzt `car_target_soc` (über 80 % nur mit Override). Reset beim Ausstecken |
 | `session_range_limit` | 0 (aus) | 0–400 km | Nur dieser Ladevorgang: Laden bis Restreichweite (`sensor.zoe_battery_autonomy`). Erreicht → Stopp in allen Modi; bleibt gestoppt, auch wenn die Schätzung danach etwas sinkt (bis Grenze geändert oder abgesteckt). Die 80-%-Grenze ohne Override gilt weiterhin. Reset beim Ausstecken |
-| `session_charge_hours` | 0 (aus) | 0–12 h | Nur dieser Ladevorgang: ab dem Einstellen so lange mit `max_charge_current` laden, in allen Modi außer „Stoppen“. Ändern der Dauer verschiebt das Ende ab dem ursprünglichen Start (`input_datetime.session_charge_until`). Abgelaufen → 0, der Modus läuft normal weiter. SOC-/km-Grenzen und Kostenbudget gelten weiter. Reset beim Ausstecken |
+| `session_charge_hours` | 0 (aus) | 0–12 h | Nur dieser Ladevorgang: ab dem Einstellen so lange mit `max_charge_current` laden, in allen Modi außer „Stoppen“. Ändern der Dauer verschiebt das Ende ab dem ursprünglichen Start (`input_datetime.session_charge_until`). Abgelaufen → 0 und Laden stoppt (seit Package v2.14 auch im Modus „Laden“): Der Modus wird auf „Stoppen“ gesetzt und beim Ausstecken wiederhergestellt (`input_text.zeitladen_modus_vorher`). Wählt man vorher selbst einen Modus, gilt dieser. SOC-/km-Grenzen und Kostenbudget gelten weiter. Reset beim Ausstecken |
 | `session_cost_limit` | 0 (aus) | 0–50 € | Nur dieser Ladevorgang: Netzladekosten-Budget (`sensor.wallbox_session_cost`). Erreicht → „Laden“/„Günstigster Strom“ stoppen, Automatik/Nur PV laden nur noch mit PV. Reset beim Ausstecken |
 | `car_target_soc` | 80% | 50–100% | Auto-Ziel-SOC. Über 80 % nur mit `soc_override` (sonst automatisch auf 80 % zurückgesetzt) |
 | `cheap_price_tolerance_ct` | 3 ct | 0–15 ct | Toleranz über dem Tagestief, bis zu der Strom als „günstig“ gilt (Modus Günstigster Strom + Automatik-Fallback) |
@@ -176,11 +176,13 @@ sensor.wallbox_grid_charge_cost_rate  = Strompreis × Netzladeleistung / 1000   
 sensor.wallbox_grid_charge_cost_total = Riemann-Summe der Rate (platform: integration) [EUR]
 sensor.wallbox_grid_cost_monthly      = utility_meter, monatlicher Reset           [EUR]
 sensor.wallbox_energy_monthly         = utility_meter auf Easee-Lifetime-Energie   [kWh]
+sensor.wallbox_grid_charge_energy_total = Riemann-Summe der Netzladeleistung     [kWh]
+sensor.wallbox_grid_energy_monthly    = utility_meter, Netz-Anteil pro Monat       [kWh]
 ```
 
-Beide Monatszähler haben im Attribut `last_period` den Vormonatswert. Der Kostenzähler liefert erst einen Wert, sobald zum ersten Mal mit Netzbezug geladen wurde (vorher `unknown`/`unavailable`).
+Alle drei Monatszähler haben im Attribut `last_period` den Vormonatswert. Der Kostenzähler liefert erst einen Wert, sobald zum ersten Mal mit Netzbezug geladen wurde (vorher `unknown`/`unavailable`).
 
-> **Wichtig:** Die Entity-IDs entstehen in HA aus dem `name` (z. B. `sensor.wallbox_netzladekosten_rate`), nicht aus der `unique_id`. Flow, Package und Dashboard erwarten aber die englischen IDs. Nach der Erstinstallation daher unter *Einstellungen → Entitäten* die fünf oben genannten Sensoren auf die angegebenen IDs umbenennen (die `unique_id` ist jeweils identisch mit dem Zielnamen).
+> **Wichtig:** Die Entity-IDs entstehen in HA aus dem `name` (z. B. `sensor.wallbox_netzladekosten_rate`), nicht aus der `unique_id`. Flow, Package und Dashboard erwarten aber die englischen IDs. Nach der Erstinstallation daher unter *Einstellungen → Entitäten* die oben genannten Sensoren auf die angegebenen IDs umbenennen (die `unique_id` ist jeweils identisch mit dem Zielnamen).
 
 ### API-Throttling
 
@@ -383,6 +385,15 @@ Derzeit keine bekannten Probleme.
 ---
 
 ## Changelog
+
+### Package v2.14 (2026-12-07)
+- **Zeitladen-Dauer abgelaufen stoppt das Laden**, auch im Modus „Laden“ (vorher lief der Modus einfach weiter). `session_charge_duration_expired` setzt den Modus auf „Stoppen“ und merkt den vorherigen in `input_text.zeitladen_modus_vorher`
+- Neue Automationen `zeitladen_stopp_restore_on_unplug` (stellt beim Ausstecken den vorherigen Modus wieder her) und `zeitladen_stopp_clear_on_mode_change` (wer vorher selbst einen Modus wählt, behält ihn)
+- Status-Text „Zeitladen beendet – gestoppt bis Ausstecken“; `pv_laden_recorder.yaml` um den neuen Helfer ergänzt
+
+### Package v2.13 / Dashboard v1.12 (2026-12-04)
+- **Geladene kWh pro Monat neben den Kosten:** `sensor.wallbox_grid_charge_energy_total` (Riemann-Summe von `sensor.wallbox_grid_charge_power`) und `utility_meter` `sensor.wallbox_grid_energy_monthly` (Netz-Anteil pro Monat)
+- Dashboard: Badge „Ladeenergie (Monat)“, Monatsauswertung mit gesamt / davon Netz / davon PV/Speicher, Kosten, Ø Preis pro Netz-kWh und pro geladener kWh (je mit Vormonat), System-Details „Netzladeenergie (Monat)“
 
 ### Telegram-Menü v1.7 (2026-11-14)
 - **Watchdog gegen hängende Abfrage:** Nach kurzen Netzfehlern (`EFATAL: fetch failed`, `ECONNRESET`, Log „Polling error --> Trying again.“) fragte node-red-contrib-telegrambot 19.0.3 manchmal nicht mehr bei Telegram ab, obwohl der Status grün („polling“) blieb. Der Komplett-Neuaufbau der Bibliothek greift erst ab 5 Fehlern pro Minute. Neu im Tab: Eine `telegram control`-Node meldet jedes abgeschlossene `getUpdates` (gesund: etwa alle 10 s). Bleibt das 2 min aus, baut der Watchdog den Bot über die control-Node neu auf (`restart`). Hilft das nach 3 min nicht, kommt eine Push-Nachricht (`notify.mobile_app_…`, anpassen), danach alle 15 min ein weiterer Versuch. Die Erholung wird ebenfalls gemeldet. Node-RED startet sich bewusst nicht selbst neu
