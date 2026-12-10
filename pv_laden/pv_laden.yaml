@@ -1,10 +1,22 @@
 # ============================================================
-# PV-Laden Package v2.14
+# PV-Laden Package v2.17
 # Smartes PV-Überschussladen für Easee Wallbox + RCT + Zoe
 #
 # Installation: Kopiere nach /config/packages/pv_laden.yaml
 # Voraussetzung: Node-RED Flow v2.13 oder neuer
 #
+# v2.17.1 (2026-12-10): Fix – Ende der Nachtladung löste zusätzlich die Abbruch-Meldung aus.
+# v2.17 (2026-12-09): Nachtladung per Telegram („lade heute Nacht günstig“): input_boolean.nachtladung_auftrag
+#   (Telegram setzt ihn). HA plant, sobald die Tibber-Preise der Nacht (22:00 bis nachtladung_bis,
+#   Standard 07:00) vollständig sind: zusammenhängender Block um das Nachttief, solange Preis
+#   <= Nachttief + cheap_price_tolerance_ct. Das Fenster wird ins Zeitfenster-Laden geschrieben
+#   (session_window_*), danach automatisch wieder ausgeschaltet. Meldungen für Telegram in
+#   input_text.nachtladung_meldung. Ausstecken setzt eine geplante Nachtladung nicht zurück.
+# v2.16 (2026-12-09): Überschuss-Anzeige klarer: sensor.pv_leistung_gesamt (String A+B + S0)
+#   und sensor.pv_ueberschuss_anzeige (Text für Dashboard/Telegram). Ohne Überschuss steht dort
+#   „kein Überschuss“ plus die Quelle (Akku entlädt / Netzbezug) statt „-2187 W Überschuss“.
+# v2.15 (2026-12-09): input_select.lade_modus ohne "initial" – der gewählte Modus (auch
+#   "stoppen" nach Zeitladen-Ende) bleibt über HA-Neustarts erhalten statt auf automatik zu springen.
 # v2.14 (2026-12-07): Zeitladen-Dauer abgelaufen = Laden stoppt, auch im Modus "laden".
 #   Der Modus wird auf stoppen gesetzt (vorheriger Modus in input_text.zeitladen_modus_vorher)
 #   und beim Ausstecken wiederhergestellt. Wählt man vorher selbst einen Modus, entfällt das.
@@ -57,10 +69,16 @@ input_select:
       - stoppen
       - überschuss
       - günstigster_strom
-    initial: automatik
+    # v2.15: kein "initial" – HA stellt den letzten Modus nach dem Neustart wieder her
 
 # --- v2.14: Modus vor dem Stopp durch abgelaufenes Zeitladen (leer = keiner) ---
 input_text:
+  # v2.17: letzte Meldung der Nachtladung (Telegram schickt jede Änderung)
+  nachtladung_meldung:
+    name: Nachtladung Meldung
+    icon: mdi:message-text-clock
+    max: 255
+
   zeitladen_modus_vorher:
     name: Modus vor Zeitladen-Stopp
     icon: mdi:timer-off-outline
@@ -68,6 +86,14 @@ input_text:
 
 # --- Schalter ---
 input_boolean:
+  # v2.17: Nachtladung im günstigen Fenster – Auftrag (Telegram) und geplant (intern)
+  nachtladung_auftrag:
+    name: Nachtladung beauftragt
+    icon: mdi:weather-night
+  nachtladung_geplant:
+    name: Nachtladung geplant
+    icon: mdi:calendar-clock
+
   battery_priority:
     name: Batterie-Priorität
     icon: mdi:battery-arrow-up
@@ -303,6 +329,23 @@ input_datetime:
     has_date: false
     has_time: true
 
+  # v2.17: Nachtladung – spätestes Ende (Telegram „… bis 6 Uhr“, Standard 07:00) und geplantes Fenster
+  nachtladung_bis:
+    name: Nachtladung spätestens bis
+    icon: mdi:clock-end
+    has_date: false
+    has_time: true
+  nachtladung_start:
+    name: Nachtladung Start
+    icon: mdi:clock-start
+    has_date: true
+    has_time: true
+  nachtladung_ende:
+    name: Nachtladung Ende
+    icon: mdi:clock-end
+    has_date: true
+    has_time: true
+
 # --- Template Sensoren ---
 template:
   - sensor:
@@ -338,6 +381,35 @@ template:
             {% set surplus = surplus - battery_power %}
           {% endif %}
           {{ surplus | round(0) }}
+
+      # v2.16: gesamte PV-Leistung = RCT-Strings (A+B) + externer Wechselrichter (S0, nachts leicht negativ)
+      - name: "PV Leistung Gesamt"
+        unique_id: pv_leistung_gesamt
+        icon: mdi:solar-power
+        unit_of_measurement: W
+        device_class: power
+        state_class: measurement
+        availability: >
+          {{ states('sensor.rct_power_storage_all_generators_power') | is_number }}
+        state: >
+          {{ ([states('sensor.rct_power_storage_all_generators_power') | float(0), 0] | max
+              + [states('sensor.rct_power_storage_external_generator_s0_power') | float(0), 0] | max) | round(0) }}
+
+      # v2.16: Anzeigetext – Überschuss nur, wenn er wirklich da ist; sonst woher der Strom kommt
+      - name: "PV Überschuss Anzeige"
+        unique_id: pv_ueberschuss_anzeige
+        icon: mdi:solar-power-variant
+        state: >
+          {% set s = states('sensor.calculated_pv_surplus') | float(0) %}
+          {% set pv = states('sensor.pv_leistung_gesamt') | float(0) / 1000 %}
+          {% set bat = states('sensor.rct_power_storage_battery_power') | float(0) %}
+          {% set grid = states('sensor.rct_power_storage_grid_power') | float(0) %}
+          {% macro kw(w) %}{{ '%.1f' | format(w) | replace('.', ',') }} kW{% endmacro %}
+          {% if s > 0 %}{{ '{:,.0f}'.format(s) | replace(',', '.') }} W Überschuss · PV {{ kw(pv) }}
+          {%- else %}kein Überschuss · PV {{ kw(pv) }}
+          {%- if bat > 50 %} · Akku entlädt {{ kw(bat / 1000) }}{% endif %}
+          {%- if grid > 50 %} · Netzbezug {{ kw(grid / 1000) }}{% endif %}
+          {%- endif %}
 
       - name: "Calculated Charge Current"
         unique_id: calculated_charge_current
@@ -638,9 +710,15 @@ automation:
             - input_number.session_charge_hours
         data:
           value: 0
-      - service: input_boolean.turn_off
-        target:
-          entity_id: input_boolean.session_window_enabled
+      # v2.17: Eine geplante Nachtladung bleibt (Auto z. B. abends kurz weg und wieder angesteckt)
+      - if:
+          - condition: state
+            entity_id: input_boolean.nachtladung_geplant
+            state: "off"
+        then:
+          - service: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.session_window_enabled
 
   # --- v2.12: Zeitladen (Dauer) ---
   # Ende = Start + Dauer. Läuft die Dauer schon, wird das Ende ab dem ursprünglichen Start
@@ -764,6 +842,198 @@ automation:
           entity_id: input_text.zeitladen_modus_vorher
         data:
           value: ""
+
+  # --- v2.17: Nachtladung im günstigsten Fenster (Auftrag per Telegram) ---
+  - id: nachtladung_planen
+    alias: "PV-Laden: Nachtladung planen"
+    mode: single
+    max_exceeded: silent
+    trigger:
+      - platform: state
+        entity_id: input_boolean.nachtladung_auftrag
+        to: "on"
+        id: auftrag
+      - platform: time_pattern
+        minutes: "/15"
+      - platform: homeassistant
+        event: start
+    condition:
+      - condition: state
+        entity_id: input_boolean.nachtladung_auftrag
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.nachtladung_geplant
+        state: "off"
+    action:
+      - variables:
+          n0: "{{ (today_at('22:00') - timedelta(days=0 if now().hour >= 7 else 1)).isoformat() }}"
+          n_end: >-
+            {% set b = states('input_datetime.nachtladung_bis') %}
+            {% set b = b if b not in ['unknown', 'unavailable', ''] else '07:00:00' %}
+            {% set h = b[:2] | int(7) %}{% set h = h if 1 <= h <= 12 else 7 %}
+            {{ (as_datetime(n0).replace(hour=0, minute=0) + timedelta(days=1, hours=h, minutes=b[3:5] | int(0))).isoformat() }}
+      - service: tibber.get_prices
+        data:
+          start: "{{ n0 }}"
+          end: "{{ n_end }}"
+        response_variable: tibber
+        continue_on_error: true
+      - variables:
+          plan: >-
+            {% set a = as_datetime(n0) %}{% set e = as_datetime(n_end) %}
+            {% set prices = (tibber.prices.values() | list | first) if tibber is defined and tibber.prices is defined and tibber.prices | length > 0 else [] %}
+            {% set ns = namespace(c=[], n=0) %}
+            {% for p in prices %}
+              {% set t = as_datetime(p.start_time) %}
+              {% if t >= a and t + timedelta(minutes=15) <= e %}
+                {% set ns.n = ns.n + 1 %}
+                {% if t + timedelta(minutes=15) > now() %}{% set ns.c = ns.c + [p] %}{% endif %}
+              {% endif %}
+            {% endfor %}
+            {% set soll = ((e - a).total_seconds() / 900) | int %}
+            {% if ns.n < soll %}
+              {{ {'ok': false, 'warten': true} }}
+            {% elif ns.c | length == 0 %}
+              {{ {'ok': false, 'warten': false, 'text': 'Nachtladung: Die Nacht bis ' ~ e.strftime('%H:%M') ~ ' ist schon vorbei – Auftrag verworfen.'} }}
+            {% else %}
+              {% set pr = ns.c | map(attribute='price') | list %}
+              {% set tol = states('input_number.cheap_price_tolerance_ct') | float(3) / 100 %}
+              {% set mn = pr | min %}
+              {% set thr = mn + tol + 0.00001 %}
+              {% set w = namespace(i0=pr.index(mn), i1=pr.index(mn)) %}
+              {% for _ in pr %}{% if w.i0 > 0 and pr[w.i0 - 1] <= thr %}{% set w.i0 = w.i0 - 1 %}{% endif %}{% endfor %}
+              {% for _ in pr %}{% if w.i1 < pr | length - 1 and pr[w.i1 + 1] <= thr %}{% set w.i1 = w.i1 + 1 %}{% endif %}{% endfor %}
+              {% set ws = [as_datetime(ns.c[w.i0].start_time), now()] | max %}
+              {% set we = as_datetime(ns.c[w.i1].start_time) + timedelta(minutes=15) %}
+              {% set win = pr[w.i0:w.i1 + 1] %}
+              {% set avg = (win | sum) / (win | length) %}
+              {% set hrs = (we - ws).total_seconds() / 3600 %}
+              {% set kw = states('input_number.max_charge_current') | float(32) * states('input_number.phases') | float(3) * 230 / 1000 * 0.9 %}
+              {% set soc = states('sensor.zoe_battery') | float(-1) %}
+              {% set ziel = states('input_number.session_soc_limit') | float(0) %}
+              {% set ziel = ziel if ziel > 0 else states('input_number.car_target_soc') | float(80) %}
+              {% set kwh = kw * hrs %}
+              {% if soc >= 0 %}{% set kwh = [kwh, [ziel - soc, 0] | max / 100 * 52] | min %}{% endif %}
+              {% set ct = (avg * 100) | round(1) | string | replace('.', ',') %}
+              {% set plug = '' if not is_state('sensor.easee_home_status', 'disconnected') else ' Auto ist nicht angesteckt – das Fenster gilt, sobald es angesteckt ist.' %}
+              {{ {'ok': true, 'start': ws.strftime('%Y-%m-%d %H:%M:%S'), 'ende': we.strftime('%Y-%m-%d %H:%M:%S'),
+                  'text': 'Nachtladung geplant: ' ~ ws.strftime('%H:%M') ~ '–' ~ we.strftime('%H:%M') ~ ', Ø ' ~ ct ~ ' ct/kWh (Nachttief ' ~ ((mn * 100) | round(1) | string | replace('.', ',')) ~ ' ct + ' ~ (tol * 100) | round(0) | int ~ ' ct Toleranz). Bis ca. ' ~ kwh | round(0) | int ~ ' kWh, ca. ' ~ ('%.2f' | format(kwh * avg)) | replace('.', ',') ~ ' € (Ziel ' ~ ziel | int ~ ' %).' ~ plug} }}
+            {% endif %}
+      - choose:
+          - conditions: "{{ plan.ok }}"
+            sequence:
+              - service: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.nachtladung_start
+                data:
+                  datetime: "{{ plan.start }}"
+              - service: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.nachtladung_ende
+                data:
+                  datetime: "{{ plan.ende }}"
+              - service: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.session_window_start
+                data:
+                  time: "{{ plan.start[11:16] }}:00"
+              - service: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.session_window_end
+                data:
+                  time: "{{ plan.ende[11:16] }}:00"
+              - service: input_boolean.turn_on
+                target:
+                  entity_id:
+                    - input_boolean.nachtladung_geplant
+                    - input_boolean.session_window_enabled
+              - service: input_text.set_value
+                target:
+                  entity_id: input_text.nachtladung_meldung
+                data:
+                  value: "{{ plan.text[:255] }}"
+          - conditions: "{{ plan.warten and trigger.id == 'auftrag' }}"
+            sequence:
+              - service: input_text.set_value
+                target:
+                  entity_id: input_text.nachtladung_meldung
+                data:
+                  value: >-
+                    Nachtladung vorgemerkt ({{ as_datetime(n0).strftime('%d.%m.') }} 22:00 bis {{ as_datetime(n_end).strftime('%H:%M') }}).
+                    Die Tibber-Preise der Nacht sind noch nicht vollständig (meist ab 13 Uhr) – ich plane, sobald sie da sind.
+          - conditions: "{{ not plan.ok and not plan.warten }}"
+            sequence:
+              - service: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.nachtladung_auftrag
+              - service: input_text.set_value
+                target:
+                  entity_id: input_text.nachtladung_meldung
+                data:
+                  value: "{{ plan.text[:255] }}"
+
+  # v2.17: Nach dem Fenster (oder bei Abbruch) Zeitfenster wieder aus, Auftrag erledigt
+  - id: nachtladung_beenden
+    alias: "PV-Laden: Nachtladung beenden"
+    mode: queued
+    trigger:
+      - platform: time
+        at: input_datetime.nachtladung_ende
+        id: ende
+      - platform: state
+        entity_id: input_boolean.nachtladung_auftrag
+        to: "off"
+        id: abbruch
+      - platform: homeassistant
+        event: start
+        id: start
+    condition:
+      - condition: state
+        entity_id: input_boolean.nachtladung_geplant
+        state: "on"
+      - condition: template
+        value_template: >-
+          {{ trigger.id == 'abbruch'
+             or now() >= as_datetime(states('input_datetime.nachtladung_ende')) | as_local }}
+    action:
+      # v2.17.1: erst „geplant“ aus, dann den Auftrag – sonst startet das Ausschalten des Auftrags
+      # diese Automation ein zweites Mal als „Abbruch“ (10.12.: Meldung „abgebrochen“ vor „beendet“)
+      - service: input_boolean.turn_off
+        target:
+          entity_id:
+            - input_boolean.nachtladung_geplant
+            - input_boolean.session_window_enabled
+      - service: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.nachtladung_auftrag
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.nachtladung_meldung
+        data:
+          value: >-
+            {% if trigger.id == 'abbruch' %}Nachtladung abgebrochen, Zeitfenster aus.
+            {%- else %}Nachtladung beendet ({{ states('input_datetime.nachtladung_start')[11:16] }}–{{ states('input_datetime.nachtladung_ende')[11:16] }}). Auto {{ states('sensor.zoe_battery') }} %, Zeitfenster wieder aus.{% endif %}
+
+  # v2.17: Abbruch, bevor geplant wurde (nur vorgemerkt)
+  - id: nachtladung_abbruch_vorgemerkt
+    alias: "PV-Laden: Vorgemerkte Nachtladung abbrechen"
+    trigger:
+      - platform: state
+        entity_id: input_boolean.nachtladung_auftrag
+        from: "on"
+        to: "off"
+    condition:
+      - condition: state
+        entity_id: input_boolean.nachtladung_geplant
+        state: "off"
+      - condition: template
+        value_template: "{{ states('input_text.nachtladung_meldung').startswith('Nachtladung vorgemerkt') }}"
+    action:
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.nachtladung_meldung
+        data:
+          value: "Vorgemerkte Nachtladung abgebrochen."
 
   - id: clamp_session_soc_limit
     alias: "PV-Laden: Ladevorgang-SOC ohne Override auf 80% begrenzen"

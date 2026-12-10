@@ -4,7 +4,7 @@ Intelligentes PV-Überschussladen für Easee Wallbox mit RCT Power Wechselrichte
 
 Das System regelt den Ladestrom der Wallbox automatisch anhand des verfügbaren PV-Überschusses, schützt die Hausbatterie vor ungewollter Entladung und nutzt optional den günstigsten Netzstrompreis des Tages zum Laden. Zusätzlich werden die Kosten für den aus dem Netz geladenen Anteil pro Monat ausgewertet.
 
-**Aktueller Stand:** Node-RED Flow **v2.13** · HA Package **v2.14** · Dashboard **v1.12** · Telegram-Menü **v1.7**
+**Aktueller Stand:** Node-RED Flow **v2.13** · HA Package **v2.17** · Dashboard **v1.13** · Telegram-Menü **v2.0**
 
 [![Lizenz: CC BY-NC-SA 4.0](https://img.shields.io/badge/Lizenz-CC%20BY--NC--SA%204.0-lightgrey.svg)](#lizenz) — nicht kommerziell; kommerzielle Nutzung nur nach Rücksprache.
 
@@ -13,7 +13,7 @@ Das System regelt den Ladestrom der Wallbox automatisch anhand des verfügbaren 
 | Datei | Zweck |
 |---|---|
 | [`smartes_pv_laden_flow_v2.13_2026-11-14.json`](smartes_pv_laden_flow_v2.13_2026-11-14.json) | Node-RED Flow — die eigentliche Lade-Logik (30-s-Zyklus) |
-| [`wallbox_telegram_flow_v1.7_2026-11-14.json`](wallbox_telegram_flow_v1.7_2026-11-14.json) | Optional: Node-RED Tab „Wallbox Telegram“ — `/wallbox`-Menü zum Bedienen per Telegram |
+| [`wallbox_telegram_flow_v2.0_2026-12-10.json`](wallbox_telegram_flow_v2.0_2026-12-10.json) | Optional: Node-RED Tab „Wallbox Telegram“ — `/wallbox`-Menü zum Bedienen per Telegram |
 | [`pv_laden/pv_laden.yaml`](pv_laden/pv_laden.yaml) | Home Assistant Package — Helper, Template-Sensoren, Automationen, Kostenauswertung |
 | [`pv_laden/README.md`](pv_laden/README.md) | Detail-Doku aller Entities des Packages |
 | [`home-assistant-dashboard.yaml`](home-assistant-dashboard.yaml) | Lovelace-Dashboard (Übersicht, Verlauf, Einstellungen) |
@@ -266,10 +266,10 @@ enableGlobalContextStore: true
 
 ### 3. Telegram-Menü (optional)
 
-Steuert die Wallbox per Telegram-Bot: `/wallbox` schickt Status + Buttons (Modus, SOC-Override, Ziel-SOC ±5 %, für diesen Ladevorgang: bis SOC ±5 %, bis km, Zeitladen ±30 min/+1 h, Zeitfenster an/aus und Kostenbudget −1/+1/+5 €, Aktualisieren). Die Buttons setzen nur die HA-Helfer (`input_select.lade_modus`, `input_boolean.soc_override`, `input_number.car_target_soc`) — die eigentliche Steuerung macht weiterhin der PV-Laden-Flow.
+Steuert die Wallbox per Telegram-Bot: `/wallbox` schickt eine Startseite (Status, Modus-Knöpfe) mit vier Unterseiten in derselben Nachricht: **Diese Ladung** (bis SOC, bis km, Zeitladen, Zeitfenster samt Zeiten, Kostenbudget, Alles zurücksetzen), **Nachtladung** (günstig laden heute Nacht, spätestes Ende 05/06/07 Uhr), **Einstellungen** (Ziel-SOC, SOC-Override, Günstig-Toleranz, Batterie-Priorität) und **Energie & Kosten** (nur Anzeige). Die Buttons setzen nur HA-Helfer — die eigentliche Steuerung macht weiterhin der PV-Laden-Flow. Aufbau und Alternativkonzept: [`docs/telegram_menue_konzept.md`](docs/telegram_menue_konzept.md).
 
 1. Palette `node-red-contrib-telegrambot` installieren und einen Bot-Config-Node anlegen (Token von @BotFather, unter *Users/ChatIds* nur die eigenen Chat-IDs freigeben).
-2. Menü → Import → `wallbox_telegram_flow_v1.7_2026-11-14.json` → *Import to: new flow*.
+2. Menü → Import → `wallbox_telegram_flow_v2.0_2026-12-10.json` → *Import to: new flow*.
 3. In den Telegram-Nodes (`/wallbox`, *Button gedrückt*, *senden*) den eigenen Bot wählen, im Node *HA-Helfer setzen* den Home-Assistant-Server.
 4. Deploy, dann im Chat `/wallbox` senden.
 
@@ -373,7 +373,7 @@ Derzeit keine bekannten Probleme.
 ```
 ├── README.md                                        # Diese Datei
 ├── smartes_pv_laden_flow_v2.13_2026-11-14.json       # Node-RED Flow (aktuell)
-├── wallbox_telegram_flow_v1.7_2026-11-14.json       # optional: Telegram-Menü /wallbox
+├── wallbox_telegram_flow_v2.0_2026-12-10.json       # optional: Telegram-Menü /wallbox
 ├── home-assistant-dashboard.yaml                    # Lovelace-Dashboard
 ├── pv_laden/
 │   ├── pv_laden.yaml                                # HA Package (Single-File)
@@ -385,6 +385,27 @@ Derzeit keine bekannten Probleme.
 ---
 
 ## Changelog
+
+### Telegram-Menü v2.0 (2026-12-10)
+- **Menü neu gegliedert:** Statt einer langen Nachricht (11 Zeilen, 12 Knopfreihen) eine kurze Startseite (Zoe, Wallbox, aktive Grenzen, Nachtladung, Energie, Strom; Modus-Knöpfe) und die Unterseiten „Diese Ladung ›“, „Nachtladung ›“, „Einstellungen ›“, „Energie & Kosten ›“ — alles in derselben Nachricht, mit „‹ Zurück“
+- Neu bedienbar: Zeitfenster-Beginn/-Ende ±1 h, „Alles zurücksetzen“ (alle Grenzen dieser Ladung), Nachtladung-Ende 05/06/07 Uhr, Günstig-Toleranz ±1 ct, Batterie-Priorität ein/aus
+- Solange eine Nachtladung geplant ist, sind Fenster-Knopf und Fensterzeiten gesperrt („Fenster gehört zur Nachtladung ›“)
+- Plan-Nachricht der Nachtladung mit „Abbrechen“ und „Nachtladung ›“
+- Konzept B („eine Seite je nach Lage“) ist als Alternative in [`docs/telegram_menue_konzept.md`](docs/telegram_menue_konzept.md) beschrieben, Ist-Aufbau v1.9 in `docs/telegram_menue_aufbau_v1.9.md`
+
+### Package v2.17 / Telegram-Menü v1.9 (2026-12-09)
+- **Nachtladung im günstigen Fenster per Telegram:** Freitext wie „lade heute Nacht günstig“, „lade heute Nacht im günstigsten Zeitfenster“ oder „Nachtladung“ (Groß/klein, Umlaute, kleine Tippfehler egal; „… bis 6 Uhr“ verkürzt das Ende) oder der Menü-Button „Heute Nacht günstig laden“. Setzt `input_boolean.nachtladung_auftrag`
+- HA plant, sobald die Tibber-Preise von 22:00 bis `input_datetime.nachtladung_bis` (Standard 07:00) vollständig sind (meist ab 13 Uhr, sonst „vorgemerkt“): zusammenhängender Block um das Nachttief, solange der Preis ≤ Nachttief + `cheap_price_tolerance_ct`. Das Fenster wird ins Zeitfenster-Laden geschrieben (lädt mit `max_charge_current`, Akku-Lock wie bei „Laden“, SOC-Grenzen gelten) und nach dem Ende wieder ausgeschaltet. Der Lade-Modus bleibt unverändert
+- Telegram meldet Plan (Fenster, Ø-Preis, ca. kWh und €), Ende und Abbruch (`input_text.nachtladung_meldung`), mit Button „Nachtladung abbrechen“; auch „Nachtladung abbrechen“ als Text. Menü-Zeile „Nacht“
+- Ausstecken setzt eine geplante Nachtladung nicht zurück (`session_reset_on_unplug`)
+
+### Package v2.16 / Dashboard v1.13 / Telegram-Menü v1.8 (2026-12-09)
+- **Überschuss-Anzeige korrigiert:** Dashboard („Verfügbarer Überschuss“) und Telegram („PV … W Überschuss“) zeigten auch negative Werte als Überschuss, etwa wenn abends der Hausakku entlädt. Neu: `sensor.pv_leistung_gesamt` (RCT-Strings A+B + S0-Wechselrichter) und `sensor.pv_ueberschuss_anzeige`, z. B. „kein Überschuss · PV 0,0 kW · Akku entlädt 2,1 kW“ oder „1.234 W Überschuss · PV 3,1 kW“. Die Lade-Logik (`sensor.calculated_pv_surplus`, Flow) bleibt unverändert
+- Dashboard: Kachel „PV-Überschuss“ mit diesem Text, grau ohne Überschuss. Telegram: Zeile „PV“ mit diesem Text
+- Entity-ID `sensor.pv_ueberschuss_anzeige` nach der Installation per Registry setzen (HA bildet sonst `sensor.pv_uberschuss_anzeige`)
+
+### Package v2.15 (2026-12-09)
+- Lade-Modus bleibt über HA-Neustarts erhalten (`initial: automatik` entfernt). Vorher sprang er bei jedem Neustart auf „automatik“, auch nach einem Zeitladen-Stopp
 
 ### Package v2.14 (2026-12-07)
 - **Zeitladen-Dauer abgelaufen stoppt das Laden**, auch im Modus „Laden“ (vorher lief der Modus einfach weiter). `session_charge_duration_expired` setzt den Modus auf „Stoppen“ und merkt den vorherigen in `input_text.zeitladen_modus_vorher`

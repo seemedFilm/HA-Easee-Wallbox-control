@@ -1,4 +1,4 @@
-# PV-Laden Package v2.14
+# PV-Laden Package v2.17
 
 Home Assistant Konfiguration für das Smarte PV-Laden System (Node-RED Flow v2.13 oder neuer).
 
@@ -71,6 +71,8 @@ Developer Tools → YAML → Check Configuration → Restart
 
 **Sensoren:**
 - `sensor.calculated_pv_surplus` — Berechneter Überschuss (W)
+- `sensor.pv_leistung_gesamt` — gesamte PV-Leistung: RCT-Strings A+B + S0-Wechselrichter (W, seit v2.16)
+- `sensor.pv_ueberschuss_anzeige` — Anzeigetext für Dashboard/Telegram: „… W Überschuss · PV … kW“ bzw. „kein Überschuss · PV … kW · Akku entlädt … kW / Netzbezug … kW“ (seit v2.16; Entity-ID per Registry setzen, HA bildet sonst `sensor.pv_uberschuss_anzeige`)
 - `sensor.calculated_charge_current` — Berechneter Ladestrom (A)
 - `sensor.wallbox_charge_power_kw` — Wallbox-Leistung (kW)
 - `sensor.battery_flow_direction` — Batterie: Laden/Entladen/Ruhend
@@ -106,6 +108,8 @@ Developer Tools → YAML → Check Configuration → Restart
 - **session_charge_duration_expired** — Dauer abgelaufen: `session_charge_hours` → 0; seit v2.14 zusätzlich Modus → „stoppen“, vorheriger Modus in `zeitladen_modus_vorher`
 - **zeitladen_stopp_restore_on_unplug** — Stellt beim Ausstecken den Modus von vor dem Zeitladen-Stopp wieder her (v2.14)
 - **zeitladen_stopp_clear_on_mode_change** — Wählt man nach dem Stopp selbst einen Modus, wird nichts wiederhergestellt (v2.14)
+- **nachtladung_planen** — Plant die beauftragte Nachtladung (v2.17): günstigster zusammenhängender Block 22:00–`nachtladung_bis` (Nachttief + Toleranz), schreibt ihn ins Zeitfenster und eine Meldung in `input_text.nachtladung_meldung`; wartet, bis die Preise vollständig sind
+- **nachtladung_beenden** / **nachtladung_abbruch_vorgemerkt** — Nach dem Fenster oder bei Abbruch: Zeitfenster aus, Auftrag erledigt, Meldung
 - **clamp_session_soc_limit** — Ladevorgang-SOC über 80 % nur mit SOC-Override
 - **notify_session_cost_limit** — Push, wenn das Kostenbudget des Ladevorgangs erreicht ist
 - **clamp_car_target_soc** — Setzt ein Ziel-SOC über 80 % auf 80 % zurück, solange kein SOC-Override aktiv ist (auch beim Ausschalten des Overrides und beim HA-Start)
@@ -125,6 +129,19 @@ Folgende Entities müssen von anderen Integrationen bereitgestellt werden:
 | `sensor.zoe_*` | My Renault |
 
 ## Changelog
+
+### v2.17.1 (2026-12-10)
+- Fix: Beim regulären Ende der Nachtladung kam zusätzlich die Meldung „abgebrochen“ (Auftrag wurde vor „geplant“ ausgeschaltet)
+
+### v2.17 (2026-12-09)
+- Neu: Nachtladung im günstigen Fenster — `input_boolean.nachtladung_auftrag` (setzt Telegram v1.9), `input_boolean.nachtladung_geplant`, `input_datetime.nachtladung_bis` (Standard 07:00), `input_datetime.nachtladung_start`/`_ende`, `input_text.nachtladung_meldung`, Automationen `nachtladung_planen`, `nachtladung_beenden`, `nachtladung_abbruch_vorgemerkt`
+- `session_reset_on_unplug` lässt das Zeitfenster an, solange eine Nachtladung geplant ist
+
+### v2.16 (2026-12-09)
+- Neu: `sensor.pv_leistung_gesamt` und `sensor.pv_ueberschuss_anzeige`. Ohne Überschuss steht dort „kein Überschuss“ und die Quelle (Akku entlädt / Netzbezug) statt eines negativen „Überschusses“. Lade-Logik unverändert
+
+### v2.15 (2026-12-09)
+- `input_select.lade_modus` ohne `initial`: Der gewählte Modus bleibt über HA-Neustarts erhalten (vorher immer „automatik“, was z. B. einen Zeitladen-Stopp aufhob)
 
 ### v2.14 (2026-12-07)
 - Zeitladen-Dauer abgelaufen → Laden stoppt, auch im Modus „laden“: Modus wird auf „stoppen“ gesetzt, der vorherige in `input_text.zeitladen_modus_vorher` gemerkt und beim Ausstecken wiederhergestellt (`zeitladen_stopp_restore_on_unplug`). Ein eigener Moduswechsel hebt das auf (`zeitladen_stopp_clear_on_mode_change`)
@@ -218,5 +235,5 @@ Folgende Entities müssen von anderen Integrationen bereitgestellt werden:
 
 ---
 
-**Version:** 2.14
+**Version:** 2.17
 **Kompatibilität:** Node-RED Flow v2.13, Home Assistant 2024.x+
